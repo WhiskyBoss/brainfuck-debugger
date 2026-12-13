@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Brainfuck 除錯器 Brainfuck Debugger｜逐步執行與紙帶檢視</title>
+<style>
+:root{--bg:#10131c;--panel:#1a1f2e;--panel2:#232a3f;--ink:#e9edf7;--mut:#9fabc4;--acc:#ffb454;--acc2:#5fd0c5;--bad:#ff7a7a;--line:#323c57}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei","Noto Sans TC",sans-serif;background:var(--bg);color:var(--ink);line-height:1.55}
+header{padding:20px 16px 8px;max-width:1180px;margin:0 auto}
+h1{margin:0 0 4px;font-size:1.55rem}h1 .en{color:var(--acc);font-size:1rem;font-weight:600}
+.sub{color:var(--mut);margin:0 0 10px;font-size:.95rem}
+.warn{background:#3a2c14;border:1px solid #8a6a2f;border-radius:10px;padding:10px 14px;font-size:.9rem;margin:10px 0}
+.warn b{color:var(--acc)}
+main{max-width:1180px;margin:0 auto;padding:8px 16px 24px;display:grid;grid-template-columns:1fr;gap:14px}
+@media(min-width:920px){main{grid-template-columns:minmax(0,1.25fr) minmax(320px,1fr)}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+.card h2{margin:0 0 10px;font-size:1.05rem}.card h2 .en{color:var(--mut);font-size:.8rem;font-weight:500}
+textarea,input[type=text],select{width:100%;background:#12172a;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:10px;font-size:.98rem;font-family:ui-monospace,Menlo,Consolas,monospace}
+textarea{min-height:170px;resize:vertical;word-break:break-all}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+button{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:7px 13px;font-size:.92rem;cursor:pointer;font-family:inherit}
+button:hover{border-color:var(--acc)}button:disabled{opacity:.45;cursor:not-allowed}
+button.primary{background:var(--acc2);color:#06231f;border-color:var(--acc2);font-weight:700}
+input[type=range]{accent-color:var(--acc);flex:1;min-width:120px}
+label{font-size:.9rem;color:var(--mut)}
+pre.out{background:#0b0e18;border:1px solid var(--line);border-radius:10px;padding:10px;min-height:64px;white-space:pre-wrap;word-break:break-all;font-family:ui-monospace,Menlo,Consolas,monospace;margin:0}
+#codeView{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1.02rem;line-height:1.9;word-break:break-all;background:#0b0e18;border:1px solid var(--line);border-radius:10px;padding:10px;min-height:60px}
+#codeView .ins{cursor:pointer;padding:1px 2px;border-radius:4px}
+#codeView .ins:hover{background:var(--panel2)}
+#codeView .cur{background:var(--acc);color:#231600;font-weight:700}
+#codeView .bp{box-shadow:inset 0 -3px 0 var(--bad);color:var(--bad)}
+#codeView .cur.bp{color:#231600}
+#codeView .cmt{color:#5a6580}
+.tape{display:flex;gap:4px;overflow-x:auto;padding:6px 2px}
+.cell{flex:0 0 52px;text-align:center;background:#12172a;border:1px solid var(--line);border-radius:8px;padding:5px 0 4px}
+.cell .v{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1.05rem;font-weight:700}
+.cell .i{font-size:.68rem;color:var(--mut)}
+.cell .ch{font-size:.72rem;color:var(--acc2);min-height:1em}
+.cell.ptr{border-color:var(--acc);background:#3a2c14;box-shadow:0 0 0 1px var(--acc)}
+.stats{display:flex;flex-wrap:wrap;gap:14px;font-size:.92rem;color:var(--mut)}
+.stats b{color:var(--ink);font-family:ui-monospace,Menlo,Consolas,monospace}
+.msg{font-size:.92rem;min-height:1.4em}.msg.err{color:var(--bad)}.msg.ok{color:var(--acc2)}
+table{border-collapse:collapse;font-size:.92rem}td,th{border:1px solid var(--line);padding:4px 10px;text-align:left}
+td:first-child{font-family:ui-monospace,Menlo,Consolas,monospace;color:var(--acc)}
+footer{max-width:1180px;margin:0 auto;padding:0 16px 28px;color:var(--mut);font-size:.86rem}
+</style>
+</head>
+<body>
+<header>
+<h1>Brainfuck 除錯器 <span class="en">Brainfuck Debugger</span></h1>
+<p class="sub">只有 8 個指令的極簡語言：編輯、設中斷點、逐步執行，即時看紙帶（tape）與指標如何移動。</p>
+<div class="warn"><b>簡化說明（誠實標示）：</b>教學尺度實作 — 格子為 8 位元（0–255，溢位環繞）、紙帶 30,000 格且指標環繞（左移越界會繞到末端，不同直譯器行為不一）、輸入耗盡（EOF）時 <code>,</code> 將格子設為 0、非指令字元一律視為註解忽略。執行速度上限與步數保護為瀏覽器效能考量。</div>
+</header>
+<main>
+<section class="card">
+<h2>程式編輯器 <span class="en">Editor</span></h2>
+<div class="row">
+<label for="preset">預設範例</label>
+<select id="preset" style="width:auto;flex:1;min-width:180px"></select>
+</div>
+<textarea id="code" spellcheck="false" aria-label="Brainfuck 程式碼"></textarea>
+<div class="row">
+<label for="input" style="flex:0 0 auto">輸入（供 <code>,</code> 讀取）</label>
+<input type="text" id="input" style="flex:1;min-width:140px" placeholder="例如：Hello">
+</div>
+<div class="row">
+<button id="btnRun" class="primary">▶ 執行</button>
+<button id="btnPause" disabled>⏸ 暫停</button>
+<button id="btnStep">⏭ 單步</button>
+<button id="btnStep10">⏭×10</button>
+<button id="btnReset">↺ 重置</button>
+</div>
+<div class="row">
+<label for="speed">速度</label>
+<input type="range" id="speed" min="1" max="100" value="30">
+<span id="speedVal"></span>
+</div>
+<p class="msg" id="msg" role="status"></p>
+<h2 style="margin-top:14px">程式檢視（點指令設／取消中斷點） <span class="en">Click = breakpoint</span></h2>
+<div id="codeView"></div>
+</section>
+<section>
+<div class="card">
+<h2>紙帶 <span class="en">Tape（指標附近 24 格）</span></h2>
+<div class="tape" id="tape"></div>
+<div class="stats">
+<span>指令計數 <b id="stSteps">0</b></span>
+<span>PC <b id="stPc">0</b></span>
+<span>指標 <b id="stPtr">0</b></span>
+<span>目前格 <b id="stCell">0</b></span>
+<span>狀態 <b id="stState">就緒</b></span>
+</div>
+</div>
+<div class="card" style="margin-top:14px">
+<h2>輸出 <span class="en">Output</span></h2>
+<pre class="out" id="output"></pre>
+</div>
+<div class="card" style="margin-top:14px">
+<h2>指令表 <span class="en">The 8 commands</span></h2>
+<table>
+<tr><td>&gt;</td><td>指標右移一格</td></tr>
+<tr><td>&lt;</td><td>指標左移一格</td></tr>
+<tr><td>+</td><td>目前格 +1（255→0 環繞）</td></tr>
+<tr><td>-</td><td>目前格 −1（0→255 環繞）</td></tr>
+<tr><td>.</td><td>輸出目前格為字元</td></tr>
+<tr><td>,</td><td>讀入一個字元到目前格（EOF→0）</td></tr>
+<tr><td>[</td><td>目前格為 0 則跳到配對的 ] 之後</td></tr>
+<tr><td>]</td><td>目前格非 0 則跳回配對的 [ 之後</td></tr>
+</table>
+</div>
+</section>
+</main>
+<footer>
+<p><b>免責聲明：</b>本頁為非營利教育用途的教學工具，Brainfuck 語意在不同直譯器間存在差異（格子大小、EOF、越界行為），本實作的選擇已於上方「簡化說明」標示，不保證與其他直譯器完全相容。所有運算皆在本機瀏覽器執行，不上傳任何資料。</p>
+</footer>
+<script>
+(function(){
+'use strict';
+var TAPE_SIZE=30000;
+var COMMANDS='><+-.,[]';
+var PRESETS=[
+ {name:'Hello World!',input:'',
+  code:'++++++++[>++++[>++>+++>+++>+<<<<-]>+>+>->>+[<]<-]>>.>---.+++++++..+++.>>.<-.<.+++.------.--------.>>+.>++.'},
+ {name:'回聲輸入 Cat（,[.,]）',input:'Brainfuck!',
+  code:'讀入字元並原樣輸出，直到 EOF 為止：\n,[.,]'},
+ {name:'印出 A–Z',input:'',
+  code:'++++++++[>++++++++<-]>+>++++++++++++++++++++++++++[<.+>-]'},
+ {name:'印出 0–9',input:'',
+  code:'++++++++[>++++++<-]>>++++++++++[<.+>-]'},
+ {name:'兩數相加（輸入兩個數字字元）',input:'37',
+  code:'把兩個 ASCII 數字相加後印出（輸入 37 時 51 加 55 等於 106，即字母 j，教學示範用）\n,>,[<+>-]<.'},
+ {name:'巢狀迴圈乘法 6×7=42（*）',input:'',
+  code:'++++++[>+++++++<-]>.  （6 乘 7 等於 42，即星號字元）'}
+];
+function validate(code){
+  var errors=[],stack=[];
+  for(var i=0;i<code.length;i++){
+    var c=code[i];
+    if(c==='[')stack.push(i);
+    else if(c===']'){
+      if(!stack.length)errors.push({pos:i,msg:'位置 '+i+' 的 ] 沒有配對的 ['});
+      else stack.pop();
+    }
+  }
+  stack.forEach(function(p){errors.push({pos:p,msg:'位置 '+p+' 的 [ 沒有配對的 ]'});});
+  return errors;
+}
+function compile(code){
+  var instrs=[],jump={},stack=[];
+  for(var i=0;i<code.length;i++){
+    var c=code[i];
+    if(COMMANDS.indexOf(c)<0)continue;
+    var idx=instrs.length;
+    instrs.push({op:c,pos:i});
+    if(c==='[')stack.push(idx);
+    else if(c===']'){
+      if(!stack.length)throw new Error('位置 '+i+' 的 ] 沒有配對的 [');
+      var open=stack.pop();jump[open]=idx;jump[idx]=open;
+    }
+  }
+  if(stack.length)throw new Error('位置 '+instrs[stack[0]].pos+' 的 [ 沒有配對的 ]');
+  return {instrs:instrs,jump:jump};
+}
+function createVM(code,input){
+  var compiled=compile(code||'');
+  var vm={
+    code:code||'',instrs:compiled.instrs,jump:compiled.jump,
+    pc:0,ptr:0,tape:new Uint8Array(TAPE_SIZE),
+    input:input||'',inputPtr:0,output:'',steps:0,
+    breakpoints:new Set(),done:compiled.instrs.length===0,
+    hitBreakpoint:false
+  };
+  vm.step=function(){
+    if(vm.done)return false;
+    vm.hitBreakpoint=false;
+    var ins=vm.instrs[vm.pc];
+    switch(ins.op){
+      case '>':vm.ptr=(vm.ptr+1)%TAPE_SIZE;break;
+      case '<':vm.ptr=(vm.ptr-1+TAPE_SIZE)%TAPE_SIZE;break;
+      case '+':vm.tape[vm.ptr]=(vm.tape[vm.ptr]+1)&255;break;
+      case '-':vm.tape[vm.ptr]=(vm.tape[vm.ptr]-1)&255;break;
+      case '.':vm.output+=String.fromCharCode(vm.tape[vm.ptr]);break;
+      case ',':
+        vm.tape[vm.ptr]=vm.inputPtr<vm.input.length?(vm.input.charCodeAt(vm.inputPtr++)&255):0;
+        break;
+      case '[':if(vm.tape[vm.ptr]===0)vm.pc=vm.jump[vm.pc];break;
+      case ']':if(vm.tape[vm.ptr]!==0)vm.pc=vm.jump[vm.pc];break;
+    }
+    vm.pc++;vm.steps++;
+    if(vm.pc>=vm.instrs.length)vm.done=true;
+    return !vm.done;
+  };
+  // Run up to maxSteps; stops before executing a breakpoint instruction
+  // (unless it is the very first instruction of this call, so resuming works).
+  vm.run=function(maxSteps){
+    var n=0;
+    while(!vm.done&&n<maxSteps){
+      if(n>0&&vm.breakpoints.has(vm.pc)){vm.hitBreakpoint=true;break;}
+      vm.step();n++;
+    }
+    return {ran:n,done:vm.done,hitBreakpoint:vm.hitBreakpoint};
+  };
+  vm.state=function(){
+    var cells=[];
+    for(var i=0;i<TAPE_SIZE;i++)if(vm.tape[i]!==0)cells.push([i,vm.tape[i]]);
+    return {pc:vm.pc,ptr:vm.ptr,cell:vm.tape[vm.ptr],steps:vm.steps,
+      output:vm.output,done:vm.done,inputPtr:vm.inputPtr,nonZeroCells:cells};
+  };
+  return vm;
+}
+function runProgram(code,input,maxSteps){
+  var vm=createVM(code,input||'');
+  var limit=(typeof maxSteps==='number')?maxSteps:10000000;
+  var r=vm.run(limit);
+  var s=vm.state();
+  s.truncated=!r.done;
+  return s;
+}
+window.__app={
+  createVM:createVM,run:runProgram,validate:validate,compile:compile,
+  PRESETS:PRESETS,TAPE_SIZE:TAPE_SIZE,
+  step:function(vm){return vm.step();},
+  state:function(vm){return vm.state();}
+};
+// ---- UI ----
+var $=function(id){return document.getElementById(id);};
+var vm=null,timer=null;
+var presetSel=$('preset');
+PRESETS.forEach(function(p,i){
+  var o=document.createElement('option');o.value=i;o.textContent=p.name;presetSel.appendChild(o);
+});
+function speedSteps(){
+  var v=+$('speed').value; // 1..100 -> steps per tick, log scale
+  return Math.max(1,Math.round(Math.pow(10,v/25))); // up to 10^4 per tick
+}
+function updateSpeedLabel(){
+  $('speedVal').textContent='每幀約 '+speedSteps().toLocaleString()+' 步';
+}
+function setMsg(text,kind){
+  var m=$('msg');m.textContent=text||'';m.className='msg '+(kind||'');
+}
+function reset(){
+  stopTimer();
+  var code=$('code').value;
+  var errs=validate(code);
+  try{vm=createVM(code,$('input').value);}
+  catch(e){vm=null;setMsg('✗ 迴圈配對錯誤：'+e.message,'err');render();return;}
+  if(errs.length)setMsg('✗ 迴圈配對錯誤：'+errs[0].msg,'err');
+  else setMsg('共 '+vm.instrs.length+' 個指令，就緒。','ok');
+  render();
+}
+function render(){
+  // code view with clickable instructions
+  var cv=$('codeView');cv.innerHTML='';
+  var code=$('code').value;
+  var instrAt={};
+  if(vm)vm.instrs.forEach(function(ins,i){instrAt[ins.pos]=i;});
+  var frag=document.createDocumentFragment();
+  for(var i=0;i<code.length;i++){
+    var c=code[i],span=document.createElement('span');
+    span.textContent=(c==='\n')?'↵\n':c;
+    if(i in instrAt){
+      var idx=instrAt[i];
+      span.className='ins'+(vm&&!vm.done&&vm.pc===idx?' cur':'')+(vm&&vm.breakpoints.has(idx)?' bp':'');
+      span.title='指令 #'+idx+'（點按切換中斷點）';
+      (function(idx2){span.addEventListener('click',function(){
+        if(!vm)return;
+        if(vm.breakpoints.has(idx2))vm.breakpoints.delete(idx2);else vm.breakpoints.add(idx2);
+        render();
+      });})(idx);
+    }else span.className='cmt';
+    frag.appendChild(span);
+  }
+  if(!code.length)cv.textContent='（尚無程式）';
+  else cv.appendChild(frag);
+  // tape window: 24 cells centered-ish on pointer
+  var tapeEl=$('tape');tapeEl.innerHTML='';
+  var ptr=vm?vm.ptr:0;
+  var start=Math.max(0,Math.min(ptr-8,TAPE_SIZE-24));
+  if(ptr<8)start=0;
+  for(var j=start;j<start+24;j++){
+    var v=vm?vm.tape[j]:0;
+    var d=document.createElement('div');
+    d.className='cell'+(j===ptr?' ptr':'');
+    var ch=(v>=32&&v<127)?String.fromCharCode(v):'·';
+    d.innerHTML='<div class="v">'+v+'</div><div class="ch">'+ch.replace(/&/g,'&amp;').replace(/</g,'&lt;')+'</div><div class="i">#'+j+'</div>';
+    tapeEl.appendChild(d);
+  }
+  $('output').textContent=vm?vm.output:'';
+  $('stSteps').textContent=vm?vm.steps.toLocaleString():'0';
+  $('stPc').textContent=vm?vm.pc:'0';
+  $('stPtr').textContent=ptr;
+  $('stCell').textContent=vm?vm.tape[ptr]:'0';
+  $('stState').textContent=!vm?'錯誤':vm.done?'已結束':timer?'執行中':(vm.hitBreakpoint?'中斷點暫停':'暫停／就緒');
+  $('btnRun').disabled=!!timer||!vm||vm.done;
+  $('btnPause').disabled=!timer;
+  $('btnStep').disabled=!!timer||!vm||vm.done;
+  $('btnStep10').disabled=!!timer||!vm||vm.done;
+}
+function stopTimer(){if(timer){clearInterval(timer);timer=null;}}
+function startRun(){
+  if(!vm||vm.done)return;
+  stopTimer();
+  timer=setInterval(function(){
+    var r=vm.run(speedSteps());
+    if(r.done){stopTimer();setMsg('✓ 執行完畢，共 '+vm.steps.toLocaleString()+' 步。','ok');}
+    else if(r.hitBreakpoint){stopTimer();setMsg('● 停在中斷點：指令 #'+vm.pc+'（'+vm.instrs[vm.pc].op+'）。再按執行可繼續。','');}
+    render();
+  },30);
+  render();
+}
+function loadPreset(i){
+  $('code').value=PRESETS[i].code;
+  $('input').value=PRESETS[i].input||'';
+  reset();
+}
+presetSel.addEventListener('change',function(){loadPreset(+presetSel.value);});
+$('code').addEventListener('input',reset);
+$('input').addEventListener('input',reset);
+$('speed').addEventListener('input',updateSpeedLabel);
+$('btnRun').addEventListener('click',startRun);
+$('btnPause').addEventListener('click',function(){stopTimer();setMsg('已暫停。','');render();});
+$('btnStep').addEventListener('click',function(){if(vm){vm.step();if(vm.done)setMsg('✓ 執行完畢，共 '+vm.steps.toLocaleString()+' 步。','ok');render();}});
+$('btnStep10').addEventListener('click',function(){if(vm){vm.run(10);render();}});
+$('btnReset').addEventListener('click',reset);
+updateSpeedLabel();
+loadPreset(0);
+})();
+</script>
+</body>
+</html>
